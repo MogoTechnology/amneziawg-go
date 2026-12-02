@@ -2,10 +2,18 @@
 
 Server image for one AmneziaWG node per container: Mogo fork of amneziawg-go (slot table / on-demand peers) + amneziawg-tools `v3.1.20260812` + `entrypoint.sh`. Design: `plan/amnezia/AWG3.1-server-capacity.md` §4.2, §5.2, §5.3, §5.6.
 
-Build from the repository root (version = fork tag):
+Published image (version = fork tag): `ghcr.io/mogotechnology/mogo-awg:<fork tag>`, e.g. `ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.2`. This is the agent's default image (`vpn/awg.DefaultImage`).
+
+CI (`.github/workflows/mogo-awg-image.yml`) builds and pushes it:
+- on pushing a fork tag `v*-mogo.N`;
+- or manually (Actions → mogo-awg-image → Run workflow, input an existing tag), for tags created before the workflow existed. A manual run needs the workflow on the default branch.
+
+An existing image tag is never overwritten; to change the image, make a new fork tag and bump the agent's `DefaultImage`. The package must be **public** so AWG servers can pull without `docker login` (GitHub → org Packages → mogo-awg → Package settings → Change visibility).
+
+Local build from the repository root:
 
 ```bash
-docker build -f mogo/docker/Dockerfile -t mogo-awg:v3.1.20261116-mogo.2 .
+docker build -f mogo/docker/Dockerfile -t ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.2 .
 ```
 
 Run (normally done by the agent):
@@ -14,10 +22,10 @@ Run (normally done by the agent):
 docker run -d --name mogo-awg-<nodeID> \
   --network host --cap-add NET_ADMIN --device /dev/net/tun \
   --restart unless-stopped \
-  -v /opt/mogo-awg/<nodeID>:/etc/amnezia/amneziawg \
+  --mount type=bind,src=/opt/mogo-awg/<nodeID>,dst=/etc/amnezia/amneziawg,readonly \
   -e AWG_SLOT_TABLE=/etc/amnezia/amneziawg/slots.bin \
-  -e AWG_SLOT_IDLE=10m \
-  mogo-awg:<ver> <iface>
+  -e AWG_SLOT_IDLE=10m0s \
+  ghcr.io/mogotechnology/mogo-awg:<ver> <iface>
 ```
 
 - `/etc/amnezia/amneziawg/<iface>.conf` holds only `[Interface]`; peers come from `slots.bin` on demand.

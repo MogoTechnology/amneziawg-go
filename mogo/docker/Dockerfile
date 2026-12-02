@@ -1,6 +1,7 @@
 # mogo-awg: server image with the Mogo amneziawg-go fork (slot table / on-demand peers).
 # Build from the repository root:
-#   docker build -f mogo/docker/Dockerfile -t mogo-awg:<fork tag> .
+#   docker build -f mogo/docker/Dockerfile -t ghcr.io/mogotechnology/mogo-awg:<fork tag> .
+# CI: .github/workflows/mogo-awg-image.yml (pushes on fork tags v*-mogo.N).
 
 FROM golang:1.25.12 AS awg
 COPY . /awg
