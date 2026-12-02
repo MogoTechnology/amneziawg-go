@@ -129,6 +129,9 @@ type Device struct {
 
 	randomTrailers atomic.Bool
 	disableCookies atomic.Bool
+
+	// mogo: on-demand slot peers, nil unless EnableSlotTable was called (slottable.go)
+	slots atomic.Pointer[slotManager]
 }
 
 // deviceState represents the state of a Device.

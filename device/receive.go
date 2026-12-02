@@ -386,6 +386,11 @@ func (device *Device) RoutineHandshake(id int) {
 				}
 			}
 
+			// mogo: with cookies disabled, still rate limit silently under load (slot table only)
+			if disableCookies && device.slotRateLimited(elem.endpoint) {
+				goto skip
+			}
+
 		default:
 			device.log.Errorf("Invalid packet ended up in the handshake queue")
 			goto skip
@@ -408,7 +413,12 @@ func (device *Device) RoutineHandshake(id int) {
 			msg.Type = elem.msgType
 
 			// consume initiation
-			peer := device.ConsumeMessageInitiation(&msg)
+			var slotPending NoisePublicKey
+			peer := device.consumeMessageInitiation(&msg, &slotPending)
+			if peer == nil && !slotPending.IsZero() {
+				// mogo: create the slot peer outside of the staticIdentity lock, then consume again
+				peer = device.slotConsumeInitiation(slotPending, &msg)
+			}
 			if peer == nil {
 				device.log.Verbosef("Received invalid initiation message from %s", elem.endpoint.DstToString())
 				goto skip

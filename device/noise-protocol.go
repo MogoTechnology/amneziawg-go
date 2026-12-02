@@ -250,6 +250,14 @@ func (device *Device) CreateMessageInitiation(peer *Peer) (*MessageInitiation, e
 }
 
 func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
+	return device.consumeMessageInitiation(msg, nil)
+}
+
+// consumeMessageInitiation is ConsumeMessageInitiation; in addition, when the
+// sender is not a loaded peer but a pre-verified slot of the slot table
+// (mogo, slottable.go), its public key is written to *slotPending so the caller
+// can create the peer after the locks here are released.
+func (device *Device) consumeMessageInitiation(msg *MessageInitiation, slotPending *NoisePublicKey) *Peer {
 	var (
 		hash     [blake2s.Size]byte
 		chainKey [blake2s.Size]byte
@@ -285,6 +293,9 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 
 	peer := device.LookupPeer(peerPK)
 	if peer == nil || !peer.isRunning.Load() {
+		if peer == nil && slotPending != nil && device.slotPreverify(peerPK, msg, chainKey, hash) {
+			*slotPending = peerPK
+		}
 		return nil
 	}
 

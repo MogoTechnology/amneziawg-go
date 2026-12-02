@@ -152,6 +152,13 @@ func main() {
 		os.Exit(ExitSetupFailed)
 	}
 
+	// mogo: server-side on-demand peers; loaded before daemonizing so a bad table fails `awg-quick up`
+	slotTable, slotIdle, err := loadSlotTableFromEnv()
+	if err != nil {
+		logger.Errorf("Failed to load slot table: %v", err)
+		os.Exit(ExitSetupFailed)
+	}
+
 	// open UAPI file (or use supplied fd)
 
 	fileUAPI, err := func() (*os.File, error) {
@@ -223,6 +230,13 @@ func main() {
 	}
 
 	device := device.NewDevice(tdev, conn.NewDefaultBind(), logger)
+
+	if slotTable != nil {
+		if err := device.EnableSlotTable(slotTable, slotIdle); err != nil {
+			logger.Errorf("Failed to enable slot table: %v", err)
+			os.Exit(ExitSetupFailed)
+		}
+	}
 
 	logger.Verbosef("Device started")
 

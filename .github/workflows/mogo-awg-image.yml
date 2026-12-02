@@ -1,0 +1,94 @@
+# Build and push the mogo-awg server image (mogo/docker/Dockerfile) to GHCR.
+#
+#   ghcr.io/mogotechnology/mogo-awg:<fork tag>   e.g. v3.1.20261116-mogo.2
+#
+# Triggers:
+#   - pushing a fork tag v*-mogo.N (the workflow file must be in the tagged commit);
+#   - manual run (Actions → mogo-awg-image → Run workflow) with an existing tag, for tags
+#     created before this workflow existed. Manual runs need this file on the default branch.
+#
+# The agent pulls the image by this exact tag (agent vpn/awg.DefaultImage or agent.yaml awg.image),
+# so a tag is never rebuilt with different content: re-running for an existing image tag fails.
+name: mogo-awg-image
+
+on:
+  push:
+    tags:
+      - 'v*-mogo.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing fork tag to build, e.g. v3.1.20261116-mogo.2'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/mogotechnology/mogo-awg
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-mogo\.[0-9]+$ ]]; then
+            echo "not a fork tag: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite an existing tag
+        run: |
+          if docker manifest inspect "$IMAGE:${{ steps.tag.outputs.tag }}" >/dev/null 2>&1; then
+            echo "$IMAGE:${{ steps.tag.outputs.tag }} already exists; make a new fork tag instead" >&2
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: mogo/docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tag.outputs.tag }}
+            org.opencontainers.image.description=AmneziaWG server (Mogo fork, slot table / on-demand peers) + amneziawg-tools
+
+      - name: Smoke test
+        run: |
+          img="$IMAGE:${{ steps.tag.outputs.tag }}"
+          docker run --rm --entrypoint amneziawg-go "$img" --version
+          docker run --rm --entrypoint awg "$img" --version
+          docker run --rm --entrypoint sh "$img" -c 'command -v awg-quick ip bash'
+
+      - name: Push
+        run: docker push "$IMAGE:${{ steps.tag.outputs.tag }}"
+
+      - name: Verify
+        run: docker manifest inspect "$IMAGE:${{ steps.tag.outputs.tag }}" >/dev/null
