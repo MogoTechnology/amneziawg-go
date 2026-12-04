@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"testing"
@@ -127,6 +128,43 @@ func mockGetGSOSize(control []byte) (int, error) {
 		return 0, nil
 	}
 	return int(binary.LittleEndian.Uint16(control)), nil
+}
+
+func TestSplitCoalescedMessagesKeepsControl(t *testing.T) {
+	// 收包时目的地址（IP_PKTINFO）放在 OOB 里，对端 endpoint 的 src 靠它回包。
+	// 拆分出来的每条消息都必须带上同一份控制消息，否则 sticky socket 失效，
+	// 多 IP 服务器上回包会从默认源地址发出。
+	oob := make([]byte, 32)
+	for i := range oob {
+		oob[i] = byte(i + 1)
+	}
+	msgs := []ipv6.Message{
+		{Buffers: [][]byte{make([]byte, 16)}, OOB: make([]byte, 32)},
+		{Buffers: [][]byte{make([]byte, 16)}, OOB: make([]byte, 32)},
+		{
+			Buffers: [][]byte{make([]byte, 16)},
+			N:       12,
+			OOB:     append([]byte(nil), oob...),
+			NN:      len(oob),
+		},
+	}
+
+	n, err := splitCoalescedMessages(msgs, 2, func([]byte) (int, error) { return 4, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("split into %d messages, want 3", n)
+	}
+	for i := 0; i < n; i++ {
+		if msgs[i].NN != len(oob) {
+			t.Errorf("message %d NN = %d, want %d", i, msgs[i].NN, len(oob))
+			continue
+		}
+		if !bytes.Equal(msgs[i].OOB[:msgs[i].NN], oob) {
+			t.Errorf("message %d control = %x, want %x", i, msgs[i].OOB[:msgs[i].NN], oob)
+		}
+	}
 }
 
 func Test_splitCoalescedMessages(t *testing.T) {
