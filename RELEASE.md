@@ -114,10 +114,19 @@ awg:
 | 服务器 `docker pull` 401 | 镜像不是公开的，或组织把包设成了私有 |
 | 容器还是旧镜像 | `agent.yaml` 改了但 `Client` 没重建；或者节点不在本机 |
 
-## 7. 发版记录
+## 7. 同步官方和 Hiddify 的更新
+
+用 `scripts/mogo-sync.sh <官方tag> <序号> [hiddify提交]`。它在当前长期分支上依次合并官方 tag 和 `hiddify/v5`，保留已有修改，只生成本地分支和 tag，不推送。有冲突时会停下，解决并 `git add` 后重新执行同一条命令。
+
+不要再从官方 tag 重新拉分支，否则会丢掉按需加载 peer、GRO 修复和 Hiddify 的修改。
+
+`device/send.go` 的 `s4` 首包修复只保留官方的（`7a9b2d2`），不要同时留下 Hiddify 的（`561c4a5`）。
+
+## 8. 发版记录
 
 | tag | 内容 |
 |---|---|
 | `v3.1.20261116-mogo.1` | 去掉 outline/，移除 outline SDK 依赖 |
 | `v3.1.20261116-mogo.2` | 服务端（fork）按需加载 peer，握手时建 peer，空闲后移除 |
 | `v3.1.20261116-mogo.3` | 修复多 IP 服务器上回包源地址错误：拆分 GRO 合并包时丢了 IP_PKTINFO，sticky socket 失效，回包从主 IP 发出，客户端连非主 IP 时握手失败 |
+| `v3.1.20261116-mogo.4` | 合并 Hiddify fork v5（`a2ae165`）：换用 `sagernet/gvisor`，新增 `<qi>` 标签、`Net.UpdateMTU`，修复 netstack 关闭竞态和 ping 读取，供 plato-go 打开 `with_awg`。服务端行为不变，agent 不需要升级镜像 |
