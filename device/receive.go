@@ -135,6 +135,9 @@ func (device *Device) RoutineReceiveIncoming(
 		// handle each packet in the batch
 		for i, size := range sizes[:count] {
 			if size < MinMessageSize {
+				if size == warpRefusalSize { //H
+					device.receiveWarpRefusal(bufsArrs[i][:size], endpoints[i]) //H
+				} //H
 				continue
 			}
 
