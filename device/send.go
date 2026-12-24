@@ -185,7 +185,15 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	}
 
 	sendBuffer = append(sendBuffer, buf)
-	err = peer.SendBuffers(sendBuffer)
+	// H: one datagram a send. In one send the standard bind joins them into a UDP segmentation
+	// request with the first one's size as the segment size, and junk is as short as a byte: some
+	// network drivers stop sending after such a request. From: Leadaxe/sing-box-lx SPEC 101
+	// An error does not end the burst: a bind that is still connecting keeps what it is given.
+	for i := range sendBuffer { //H
+		if sendErr := peer.SendBuffers(sendBuffer[i : i+1]); err == nil { //H
+			err = sendErr //H
+		} //H
+	} //H
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		peer.device.log.Errorf("%v - Failed to send handshake initiation: %v", peer, err)
 	}
