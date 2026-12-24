@@ -33,6 +33,7 @@ type QueueInboundElement struct {
 	keypair  *Keypair
 	endpoint conn.Endpoint
 	padding  uint32
+	small    *smallBuffer //H: holds the packet instead of buffer: see h_small_buffer.go
 }
 
 type QueueInboundElementsContainer struct {
@@ -204,7 +205,9 @@ func (device *Device) RoutineReceiveIncoming(
 				peer := value.peer
 				elem := device.GetInboundElement()
 				elem.packet = packet
-				elem.buffer = bufsArrs[i]
+				if !device.moveToSmallBuffer(elem, bufsArrs[i][:size], int(padding)) { //H
+					elem.buffer = bufsArrs[i]
+				} //H
 				elem.keypair = keypair
 				elem.endpoint = endpoints[i]
 				elem.counter = 0
@@ -217,6 +220,9 @@ func (device *Device) RoutineReceiveIncoming(
 					elemsByPeer[peer] = elemsForPeer
 				}
 				elemsForPeer.elems = append(elemsForPeer.elems, elem)
+				if elem.small != nil { //H
+					continue //H: the slot is free again
+				} //H
 				bufsArrs[i] = device.GetMessageBuffer()
 				bufs[i] = bufsArrs[i][:]
 				continue
@@ -270,7 +276,7 @@ func (device *Device) RoutineReceiveIncoming(
 				device.queue.decryption.c <- elemsContainer
 			} else {
 				for _, elem := range elemsContainer.elems {
-					device.PutMessageBuffer(elem.buffer)
+					device.putInboundBuffer(elem) //H
 					device.PutInboundElement(elem)
 				}
 				device.PutInboundElementsContainer(elemsContainer)
@@ -571,7 +577,7 @@ func (peer *Peer) RoutineSequentialReceiver(maxBatchSize int) {
 				continue
 			}
 
-			bufs = append(bufs, elem.buffer[int(elem.padding):int(elem.padding)+MessageTransportHeaderSize+len(elem.packet)])
+			bufs = append(bufs, elem.bytes()[int(elem.padding):int(elem.padding)+MessageTransportHeaderSize+len(elem.packet)]) //H
 		}
 
 		peer.rxBytes.Add(rxBytesLen)
@@ -591,7 +597,7 @@ func (peer *Peer) RoutineSequentialReceiver(maxBatchSize int) {
 			}
 		}
 		for _, elem := range elemsContainer.elems {
-			device.PutMessageBuffer(elem.buffer)
+			device.putInboundBuffer(elem) //H
 			device.PutInboundElement(elem)
 		}
 		bufs = bufs[:0]

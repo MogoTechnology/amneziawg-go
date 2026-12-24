@@ -71,6 +71,7 @@ type Device struct {
 		inboundElementsContainer  *WaitPool
 		outboundElementsContainer *WaitPool
 		messageBuffers            *WaitPool
+		smallBuffers              *WaitPool //H
 		inboundElements           *WaitPool
 		outboundElements          *WaitPool
 	}
