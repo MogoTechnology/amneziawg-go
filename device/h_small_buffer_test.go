@@ -53,3 +53,45 @@ func TestH_WaitingPacketsHoldSmallBuffers(t *testing.T) {
 		t.Fatalf("the heap grew by %d KiB, more than %d KiB", grown>>10, limit>>10)
 	}
 }
+
+// Packets that wait to be sent, here for a peer that does not answer, hold about their own size too, and
+// arrive whole once it does.
+func TestH_PacketsWaitingToBeSentHoldSmallBuffers(t *testing.T) {
+	if MaxMessageSize <= len(smallBuffer{}) {
+		t.Skip("buffers are small on this system")
+	}
+	pair := genTestPair(t, true, "s4", "24", "h4", "100000-200000")
+	if err := pair[1].dev.Down(); err != nil {
+		t.Fatal(err)
+	}
+	heap := func() uint64 {
+		runtime.GC()
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return stats.HeapAlloc
+	}
+	before := heap()
+	message := tuntest.Ping(pair[1].ip, pair[0].ip)
+	const count = QueueStagedSize - 8
+	for range count {
+		pair[0].tun.Outbound <- message
+	}
+	time.Sleep(200 * time.Millisecond)
+	grown := int64(heap()) - int64(before)
+	t.Logf("%d packets wait, the heap grew by %d KiB", count, grown>>10)
+	if limit := int64(count) * MaxMessageSize / 4; grown > limit {
+		t.Fatalf("the heap grew by %d KiB, more than %d KiB", grown>>10, limit>>10)
+	}
+	if err := pair[1].dev.Up(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case packet := <-pair[1].tun.Inbound:
+		if !bytes.Equal(packet, message) {
+			t.Fatal("a packet did not arrive whole")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no packet arrived")
+	}
+}
