@@ -58,6 +58,7 @@ func (device *Device) PopulatePools() {
 	device.pool.messageBuffers = NewWaitPool(PreallocatedBuffersPerPool, func() any {
 		return new([MaxMessageSize]byte)
 	})
+	device.pool.smallBuffers = NewWaitPool(PreallocatedBuffersPerPool, func() any { return new(smallBuffer) }) //H
 	device.pool.inboundElements = NewWaitPool(PreallocatedBuffersPerPool, func() any {
 		return new(QueueInboundElement)
 	})

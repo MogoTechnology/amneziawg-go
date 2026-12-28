@@ -49,6 +49,7 @@ import (
 
 type QueueOutboundElement struct {
 	buffer      *[MaxMessageSize]byte // slice holding the packet data
+	small       *smallBuffer          //H: holds the packet instead of buffer: see h_small_buffer.go
 	packet      []byte                // slice of "buffer" (always!)
 	nonce       uint64                // nonce for encryption
 	keypair     *Keypair              // keypair for encryption
@@ -78,6 +79,7 @@ func (device *Device) NewOutboundElement() *QueueOutboundElement {
 // It also reduces the possible collateral damage from use-after-free bugs.
 func (elem *QueueOutboundElement) clearPointers() {
 	elem.buffer = nil
+	elem.small = nil //H
 	elem.packet = nil
 	elem.keypair = nil
 	elem.peer = nil
@@ -95,7 +97,7 @@ func (peer *Peer) SendKeepalive() {
 		case peer.queue.staged <- elemsContainer:
 			peer.device.log.Verbosef("%v - Sending keepalive packet", peer)
 		default:
-			peer.device.PutMessageBuffer(elem.buffer)
+			peer.device.putOutboundBuffer(elem) //H
 			peer.device.PutOutboundElement(elem)
 			peer.device.PutOutboundElementsContainer(elemsContainer)
 		}
@@ -104,6 +106,12 @@ func (peer *Peer) SendKeepalive() {
 }
 
 func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
+	// A stopped peer or a device that is not up sends nothing: timers and staged
+	// packets can still call this while the endpoint unloads, and every such send
+	// failed on the closed bind and flooded the log.
+	if !peer.isRunning.Load() || !peer.device.isUp() {
+		return net.ErrClosed
+	}
 	if !isRetry {
 		peer.timers.handshakeAttempts.Store(0)
 		peer.timers.maxHandshakeAttempts.Store(peer.device.maxHandshakeAttemps())
@@ -179,8 +187,16 @@ func (peer *Peer) SendHandshakeInitiation(isRetry bool) error {
 	}
 
 	sendBuffer = append(sendBuffer, buf)
-	err = peer.SendBuffers(sendBuffer)
-	if err != nil {
+	// H: one datagram a send. In one send the standard bind joins them into a UDP segmentation
+	// request with the first one's size as the segment size, and junk is as short as a byte: some
+	// network drivers stop sending after such a request. From: Leadaxe/sing-box-lx SPEC 101
+	// An error does not end the burst: a bind that is still connecting keeps what it is given.
+	for i := range sendBuffer { //H
+		if sendErr := peer.SendBuffers(sendBuffer[i : i+1]); err == nil { //H
+			err = sendErr //H
+		} //H
+	} //H
+	if err != nil && !errors.Is(err, net.ErrClosed) {
 		peer.device.log.Errorf("%v - Failed to send handshake initiation: %v", peer, err)
 	}
 	peer.timersHandshakeInitiated()
@@ -326,7 +342,7 @@ func (device *Device) RoutineReadFromTUN() {
 	defer func() {
 		for _, elem := range elems {
 			if elem != nil {
-				device.PutMessageBuffer(elem.buffer)
+				device.putOutboundBuffer(elem) //H
 				device.PutOutboundElement(elem)
 			}
 		}
@@ -376,6 +392,10 @@ func (device *Device) RoutineReadFromTUN() {
 				elemsForPeer = device.GetOutboundElementsContainer()
 				elemsByPeer[peer] = elemsForPeer
 			}
+			if small := device.newSmallOutboundElement(elem, offset); small != nil { //H
+				elemsForPeer.elems = append(elemsForPeer.elems, small) //H
+				continue                                               //H: the slot is read into again
+			} //H
 			elemsForPeer.elems = append(elemsForPeer.elems, elem)
 			elems[i] = device.NewOutboundElement()
 			bufs[i] = elems[i].buffer[:]
@@ -387,7 +407,7 @@ func (device *Device) RoutineReadFromTUN() {
 				peer.SendStagedPackets()
 			} else {
 				for _, elem := range elemsForPeer.elems {
-					device.PutMessageBuffer(elem.buffer)
+					device.putOutboundBuffer(elem) //H
 					device.PutOutboundElement(elem)
 				}
 				device.PutOutboundElementsContainer(elemsForPeer)
@@ -424,7 +444,7 @@ func (peer *Peer) StagePackets(elems *QueueOutboundElementsContainer) {
 		select {
 		case tooOld := <-peer.queue.staged:
 			for _, elem := range tooOld.elems {
-				peer.device.PutMessageBuffer(elem.buffer)
+				peer.device.putOutboundBuffer(elem) //H
 				peer.device.PutOutboundElement(elem)
 			}
 			peer.device.PutOutboundElementsContainer(tooOld)
@@ -485,7 +505,7 @@ top:
 				peer.device.queue.encryption.c <- elemsContainer
 			} else {
 				for _, elem := range elemsContainer.elems {
-					peer.device.PutMessageBuffer(elem.buffer)
+					peer.device.putOutboundBuffer(elem) //H
 					peer.device.PutOutboundElement(elem)
 				}
 				peer.device.PutOutboundElementsContainer(elemsContainer)
@@ -505,7 +525,7 @@ func (peer *Peer) FlushStagedPackets() {
 		select {
 		case elemsContainer := <-peer.queue.staged:
 			for _, elem := range elemsContainer.elems {
-				peer.device.PutMessageBuffer(elem.buffer)
+				peer.device.putOutboundBuffer(elem) //H
 				peer.device.PutOutboundElement(elem)
 			}
 			peer.device.PutOutboundElementsContainer(elemsContainer)
@@ -586,16 +606,17 @@ func (device *Device) RoutineEncryption(id int) {
 
 	for elemsContainer := range device.queue.encryption.c {
 		for _, elem := range elemsContainer.elems {
+			buffer := elem.bytes() //H
 			// shift packet offset in case of S4 changes
 			if p := device.paddings.transport.Load(); p != elem.padding {
 				oldOffset := int(elem.padding) + MessageTransportHeaderSize
 				newOffset := int(p) + MessageTransportHeaderSize
-				if newOffset+len(elem.packet) > len(elem.buffer) {
+				if newOffset+len(elem.packet)+chacha20poly1305.Overhead > len(buffer) { //H
 					elem.packet = nil
 					continue
 				}
-				n := copy(elem.buffer[newOffset:], elem.buffer[oldOffset:oldOffset+len(elem.packet)])
-				elem.packet = elem.buffer[newOffset : newOffset+n]
+				n := copy(buffer[newOffset:], buffer[oldOffset:oldOffset+len(elem.packet)]) //H
+				elem.packet = buffer[newOffset : newOffset+n]                               //H
 				elem.padding = p
 			}
 
@@ -605,11 +626,11 @@ func (device *Device) RoutineEncryption(id int) {
 			}
 
 			// fill crypto padding
-			crypt := elem.buffer[:elem.padding]
+			crypt := buffer[:elem.padding] //H
 			rand.Read(crypt)
 
 			// populate header fields
-			header := elem.buffer[elem.padding : elem.padding+MessageTransportHeaderSize]
+			header := buffer[elem.padding : elem.padding+MessageTransportHeaderSize] //H
 
 			fieldType := header[0:4]
 			fieldReceiver := header[4:8]
@@ -631,6 +652,11 @@ func (device *Device) RoutineEncryption(id int) {
 				paddingSize = calculatePaddingSize(len(elem.packet), mtu)
 			}
 
+			if elem.small != nil { //H: the header is written in place, so the packet must not outgrow it
+				room := len(buffer) - int(elem.padding) - MessageTransportHeaderSize - len(elem.packet) - chacha20poly1305.Overhead //H
+				paddingSize = min(paddingSize, room)                                                                                //H
+			} //H
+
 			// append trailing zeroes
 			oldLen := len(elem.packet)
 			elem.packet = slices.Grow(elem.packet, paddingSize)
@@ -641,7 +667,7 @@ func (device *Device) RoutineEncryption(id int) {
 
 			binary.LittleEndian.PutUint64(nonce[4:], elem.nonce)
 			elem.packet = elem.keypair.send.Seal(
-				elem.buffer[:elem.padding+MessageTransportHeaderSize],
+				buffer[:elem.padding+MessageTransportHeaderSize], //H
 				nonce[:],
 				elem.packet,
 				nil,
@@ -685,7 +711,7 @@ func (peer *Peer) RoutineSequentialSender(maxBatchSize int) {
 			// that we never accidentally keep timers alive longer than necessary.
 			elemsContainer.Lock()
 			for _, elem := range elemsContainer.elems {
-				device.PutMessageBuffer(elem.buffer)
+				device.putOutboundBuffer(elem) //H
 				device.PutOutboundElement(elem)
 			}
 			device.PutOutboundElementsContainer(elemsContainer)
@@ -714,7 +740,7 @@ func (peer *Peer) RoutineSequentialSender(maxBatchSize int) {
 		}
 
 		for _, elem := range elemsContainer.elems {
-			device.PutMessageBuffer(elem.buffer)
+			device.putOutboundBuffer(elem) //H
 			device.PutOutboundElement(elem)
 		}
 		device.PutOutboundElementsContainer(elemsContainer)

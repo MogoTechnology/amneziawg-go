@@ -78,6 +78,9 @@ func (peer *Peer) timersActive() bool {
 }
 
 func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	maxAttempts := peer.timers.maxHandshakeAttempts.Load()
 
 	if peer.timers.handshakeAttempts.Load() > maxAttempts {
@@ -110,6 +113,9 @@ func expiredRetransmitHandshake(peer *Peer, d time.Duration) {
 }
 
 func expiredSendKeepalive(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	peer.SendKeepalive()
 	if peer.timers.needAnotherKeepalive.Load() {
 		peer.timers.needAnotherKeepalive.Store(false)
@@ -120,6 +126,9 @@ func expiredSendKeepalive(peer *Peer, d time.Duration) {
 }
 
 func expiredNewHandshake(peer *Peer, d time.Duration) {
+	if !peer.timersActive() {
+		return
+	}
 	peer.device.log.Verbosef("%s - Retrying handshake because we stopped hearing back after %d seconds", peer, int(d.Seconds()))
 	/* We clear the endpoint address src address, in case this is the cause of trouble. */
 	peer.markEndpointSrcForClearing()

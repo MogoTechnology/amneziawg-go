@@ -59,6 +59,7 @@ type Peer struct {
 	persistentKeepaliveInterval AtomicUintRange
 	udpWindow                   atomic.Uint32
 	relay                       atomic.Pointer[Relay]
+	warpRefusalPending          atomic.Bool //H: see renewRefusedSession
 }
 
 func (device *Device) NewPeer(pk NoisePublicKey) (*Peer, error) {
