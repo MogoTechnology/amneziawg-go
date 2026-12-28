@@ -131,9 +131,10 @@ func mockGetGSOSize(control []byte) (int, error) {
 }
 
 func TestSplitCoalescedMessagesKeepsControl(t *testing.T) {
-	// 收包时目的地址（IP_PKTINFO）放在 OOB 里，对端 endpoint 的 src 靠它回包。
-	// 拆分出来的每条消息都必须带上同一份控制消息，否则 sticky socket 失效，
-	// 多 IP 服务器上回包会从默认源地址发出。
+	// On receive, the destination address (IP_PKTINFO) is carried in OOB, and the peer endpoint's
+	// src relies on it for replies. Every split message must carry the same control message;
+	// otherwise the sticky socket stops working and on multi-IP servers replies go out from the
+	// default source address.
 	oob := make([]byte, 32)
 	for i := range oob {
 		oob[i] = byte(i + 1)

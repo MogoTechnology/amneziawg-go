@@ -1,132 +1,135 @@
-# mogo-awg 镜像发版：CI 构建与推送
+# mogo-awg image releases: CI build and push
 
-这个仓库同时跟踪两个远端，发版相关的操作都在 fork 上做。
+This repository tracks two remotes. Release operations are done on the fork.
 
-| 远端 | 仓库 | 说明 |
+| Remote | Repository | Notes |
 |---|---|---|
-| `origin` | `github.com/amnezia-vpn/amneziawg-go` | 上游，主分支 `master` |
-| `mogo` | `github.com/MogoTechnology/amneziawg-go` | 我们的 fork，**GitHub 默认分支是 `yl/strip-outline-v3.1.20261116`** |
+| `origin` | `github.com/amnezia-vpn/amneziawg-go` | Upstream, main branch `master` |
+| `mogo` | `github.com/MogoTechnology/amneziawg-go` | Our fork, **GitHub default branch is `yl/strip-outline-v3.1.20261116`** |
 
-开发按 `yl/<topic>` 分支走，合进默认分支。发镜像不要求 tag 在默认分支上，见第 3 节。
+Development happens on `yl/<topic>` branches, which are merged into the default branch. Publishing an image does not require the tag to be on the default branch; see section 3.
 
-## 1. CI 做什么
+## 1. What CI does
 
-workflow：`.github/workflows/mogo-awg-image.yml`
+Workflow: `.github/workflows/mogo-awg-image.yml`
 
-- 用 `mogo/docker/Dockerfile` 构建 `linux/amd64` 镜像，上下文是仓库根目录；
-- 镜像推到 `ghcr.io/mogotechnology/mogo-awg:<tag>`，包是公开的，服务器拉取不需要 `docker login`；
-- 构建前检查 GHCR 上是否已有同名镜像，**已存在就失败退出**。所以一个 tag 对应一份固定内容，镜像有变化必须打新 tag。
+- Builds a `linux/amd64` image with `mogo/docker/Dockerfile`, with the repository root as the build context;
+- Pushes the image to `ghcr.io/mogotechnology/mogo-awg:<tag>`. The package is public, so servers can pull it without `docker login`;
+- Before building, checks whether an image with the same name already exists on GHCR and **fails if it does**. So one tag maps to one fixed content; if the image changes, a new tag must be created.
 
-## 2. tag 命名
+## 2. Tag naming
 
 ```
-v<上游版本>-mogo.<序号>        例：v3.1.20261116-mogo.3
+v<upstream version>-mogo.<number>        e.g. v3.1.20261116-mogo.3
 ```
 
-CI 的正则是 `^v[0-9]+\.[0-9]+\.[0-9]+-mogo\.[0-9]+$`，不匹配的 tag 会被拒绝。序号只能往上加，不能重打。
+The CI regex is `^v[0-9]+\.[0-9]+\.[0-9]+-mogo\.[0-9]+$`; tags that do not match are rejected. The number only ever goes up and a tag is never reused.
 
-## 3. 触发方式
+## 3. How to trigger
 
-### 方式 A：push tag（推荐，本次发版用这个）
+### Option A: push a tag (recommended, used for this release)
 
-推一个匹配 `v*-mogo.*` 的 tag 就会自动构建。**tag 所在的 commit 里必须包含这个 workflow 文件**，否则 GitHub 不会触发。
+Pushing a tag matching `v*-mogo.*` triggers the build automatically. **The commit the tag points to must contain the workflow file**, otherwise GitHub will not trigger it.
 
 ```bash
-# 1. 在分支上提交改动
+# 1. Commit the changes on a branch
 git switch -c yl/<topic>
 git add -A && git commit
 
-# 2. 确认这个镜像 tag 还没有人推过
+# 2. Confirm this image tag has not been pushed yet
 docker manifest inspect ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.3
 
-# 3. 打 tag（annotated，写清楚这版改了什么）
-git tag -a v3.1.20261116-mogo.3 -m "mogo.3: <一句话说明>"
+# 3. Create the tag (annotated, describing what changed in this release)
+git tag -a v3.1.20261116-mogo.3 -m "mogo.3: <one-line description>"
 
-# 4. 推分支和 tag
+# 4. Push the branch and the tag
 git push mogo yl/<topic>
 git push mogo v3.1.20261116-mogo.3
 
-# 5. 看进度：GitHub → Actions → mogo-awg-image
-#    或者用 gh 在终端里等它跑完
+# 5. Watch progress: GitHub -> Actions -> mogo-awg-image
+#    or wait for it in the terminal with gh
 gh run watch -R MogoTechnology/amneziawg-go $(gh run list -R MogoTechnology/amneziawg-go -w mogo-awg-image -L 1 --json databaseId -q '.[0].databaseId')
 
-# 6. 构建成功后拉到本地，确认镜像能拉下来、架构正确
+# 6. After the build succeeds, pull it locally to confirm it pulls and has the right architecture,
+#    and export the local mogo.x image from Docker to a tar file
 docker pull --platform linux/amd64 ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.3
 docker image inspect ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.3 \
   --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Created}}'
+docker save -o mogo-awg-v3.1.20261116-mogo.3.tar \
+  ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.3
 ```
 
-第 6 步不需要 `docker login`（包是公开的）。如果这里报 401 或 `not found`，服务器上也一样拉不到，先排查再改 agent 配置。
+Step 6 does not need `docker login` (the package is public). If it returns 401 or `not found`, the servers cannot pull it either; investigate before changing the agent configuration.
 
-### 方式 B：手动运行
+### Option B: manual run
 
-GitHub → Actions → `mogo-awg-image` → Run workflow，填一个**已存在**的 tag。
+GitHub -> Actions -> `mogo-awg-image` -> Run workflow, with an **existing** tag.
 
-适用场景：tag 是补打历史版本、或者自动触发没跑起来。前提是 workflow 文件已经在这个仓库的默认分支上（`workflow_dispatch` 只认默认分支上的定义）。
+Use this when a tag was created retroactively or the automatic trigger did not run. The workflow file must already be on the repository's default branch (`workflow_dispatch` only recognizes the definition on the default branch).
 
-不用来重新构建同一份内容：镜像 tag 已存在时同样会失败。
+Do not use it to rebuild the same content: it also fails when the image tag already exists.
 
-## 4. 出镜像之后
+## 4. After the image is built
 
-### 4.1 让 agent 用新镜像
+### 4.1 Make the agent use the new image
 
-agent 解析镜像的优先级（`agent` 仓库 `internal/app/agent/vpn/awg/client.go`）：
+The agent resolves the image in this priority order (`internal/app/agent/vpn/awg/client.go` in the `agent` repository):
 
-1. `agent.yaml` 里的 `awg.image`；
-2. 都没有时用 `vpn/awg.DefaultImage`（代码里写死的 tag）。
+1. `awg.image` in `agent.yaml`;
+2. If neither is set, `vpn/awg.DefaultImage` (the tag hardcoded in the code).
 
-改 `DefaultImage` 要发 agent 版本；只给个别服务器换镜像时用 `agent.yaml`。
+Changing `DefaultImage` requires an agent release; use `agent.yaml` to switch the image on individual servers only.
 
-### 4.2 换了镜像之后容器会重建
+### 4.2 Containers are recreated after the image changes
 
-`docker run` 的参数（含镜像）算成哈希写进容器标签 `mogo.awg.definition`。镜像变了，agent 每分钟的例行检查会发现定义不一致，先 `docker stop`（入口脚本把 `awgN` 关掉）再 `rm -f`，然后用新镜像 `docker run`，镜像本地没有会先 `docker pull`。槽位表不需要重建，客户端重连即可。
+The `docker run` arguments (including the image) are hashed into the container label `mogo.awg.definition`. When the image changes, the agent's per-minute routine check finds the definition mismatch, runs `docker stop` (the entry script shuts down `awgN`), then `rm -f`, and starts the container again with the new image, pulling it first if it is not present locally. The slot table does not need to be rebuilt; clients just reconnect.
 
-### 4.3 验证
+### 4.3 Verification
 
 ```bash
 docker ps --format '{{.Names}}\t{{.Image}}' | grep mogo-awg
-docker exec <容器> awg show
+docker exec <container> awg show
 ```
 
-## 5. 只在服务器 agent.yaml 里指定镜像
+## 5. Specify the image only in the server's agent.yaml
 
-可以，适合单台机器临时换版本：
+Yes, this is suitable for temporarily switching versions on a single machine:
 
 ```yaml
 awg:
   image: ghcr.io/mogotechnology/mogo-awg:v3.1.20261116-mogo.3
 ```
 
-注意这几点：
+Things to note:
 
-- **改完要触发节点重新下发，或者重启 agent。** 配置有热加载（`viper.WatchConfig`），但镜像是在 `awg.NewClient` 构造时读进 `Client` 的，已经存在的 `Client` 不会跟着变。manager 重新下发节点（编辑/重新部署），或者 `systemctl restart agent`，才会用新值。
-- **每台服务器都要单独改**，漏掉的机器、以后新部署的服务器仍然用 `DefaultImage` 里的旧 tag。
-- **升级 agent 前先备份这个文件。** 发版包里如果带 `config/agent.yaml`，解压时会覆盖服务器上的配置，里面写的镜像就丢了。
-- 配置路径默认是 `config/agent.yaml`，可用 `-c` 指定（`agent` 仓库 `cmd/agent/main.go`）。
+- **Trigger a node re-deploy or restart the agent after the change.** The config is hot-reloaded (`viper.WatchConfig`), but the image is read into `Client` when `awg.NewClient` constructs it, so an existing `Client` does not pick up the change. Only when the manager re-deploys the node (edit / redeploy) or `systemctl restart agent` runs will the new value be used.
+- **Every server must be changed individually.** Servers that are missed, and servers deployed later, keep using the old tag in `DefaultImage`.
+- **Back up this file before upgrading the agent.** If the release package includes `config/agent.yaml`, extracting it overwrites the server's configuration and the image set there is lost.
+- The default config path is `config/agent.yaml`, which can be overridden with `-c` (`cmd/agent/main.go` in the `agent` repository).
 
-## 6. 常见问题
+## 6. FAQ
 
-| 现象 | 原因 |
+| Symptom | Cause |
 |---|---|
-| push tag 后 Actions 没动静 | tag 名不匹配 `v*-mogo.*`；或者 tag 的 commit 里没有 workflow 文件 |
-| 手动 run 报找不到 workflow | 默认分支上没有 `mogo-awg-image.yml` |
-| CI 失败 `already exists` | GHCR 已有同名镜像，换一个新 tag |
-| 服务器 `docker pull` 401 | 镜像不是公开的，或组织把包设成了私有 |
-| 容器还是旧镜像 | `agent.yaml` 改了但 `Client` 没重建；或者节点不在本机 |
+| Actions does nothing after pushing the tag | The tag name does not match `v*-mogo.*`, or the tagged commit does not contain the workflow file |
+| Manual run reports workflow not found | The default branch does not have `mogo-awg-image.yml` |
+| CI fails with `already exists` | An image with the same name already exists on GHCR; use a new tag |
+| `docker pull` on the server returns 401 | The image is not public, or the organization made the package private |
+| The container still runs the old image | `agent.yaml` was changed but `Client` was not rebuilt, or the node is not on this machine |
 
-## 7. 同步官方和 Hiddify 的更新
+## 7. Syncing upstream and Hiddify updates
 
-用 `scripts/mogo-sync.sh <官方tag> <序号> [hiddify提交]`。它在当前长期分支上依次合并官方 tag 和 `hiddify/v5`，保留已有修改，只生成本地分支和 tag，不推送。有冲突时会停下，解决并 `git add` 后重新执行同一条命令。
+Use `scripts/mogo-sync.sh <upstream tag> <number> [hiddify commit]`. It merges the upstream tag and then `hiddify/v5` on the current long-lived branch, keeps existing changes, and only creates a local branch and tag without pushing. If a conflict stops it, resolve the conflict, `git add`, and rerun the same command.
 
-不要再从官方 tag 重新拉分支，否则会丢掉按需加载 peer、GRO 修复和 Hiddify 的修改。
+Do not branch fresh from an upstream tag again, or the on-demand peer loading, the GRO fix, and the Hiddify changes will be lost.
 
-`device/send.go` 的 `s4` 首包修复只保留官方的（`7a9b2d2`），不要同时留下 Hiddify 的（`561c4a5`）。
+For the `s4` first-packet fix in `device/send.go`, keep only upstream's version (`7a9b2d2`), not Hiddify's (`561c4a5`) as well.
 
-## 8. 发版记录
+## 8. Release log
 
-| tag | 内容 |
+| tag | Contents |
 |---|---|
-| `v3.1.20261116-mogo.1` | 去掉 outline/，移除 outline SDK 依赖 |
-| `v3.1.20261116-mogo.2` | 服务端（fork）按需加载 peer，握手时建 peer，空闲后移除 |
-| `v3.1.20261116-mogo.3` | 修复多 IP 服务器上回包源地址错误：拆分 GRO 合并包时丢了 IP_PKTINFO，sticky socket 失效，回包从主 IP 发出，客户端连非主 IP 时握手失败 |
-| `v3.1.20261116-mogo.4` | 合并 Hiddify fork v5（`a2ae165`）：换用 `sagernet/gvisor`，新增 `<qi>` 标签、`Net.UpdateMTU`，修复 netstack 关闭竞态和 ping 读取，供 plato-go 打开 `with_awg`。服务端行为不变，agent 不需要升级镜像 |
+| `v3.1.20261116-mogo.1` | Removed outline/ and dropped the outline SDK dependency |
+| `v3.1.20261116-mogo.2` | Server (fork) loads peers on demand: a peer is created on handshake and removed once idle |
+| `v3.1.20261116-mogo.3` | Fixed the wrong reply source address on multi-IP servers: when splitting GRO-coalesced packets IP_PKTINFO was lost, the sticky socket stopped working, replies went out from the primary IP, and handshakes failed for clients connected to a non-primary IP |
+| `v3.1.20261116-mogo.4` | Merged Hiddify fork v5 (`a2ae165`): switched to `sagernet/gvisor`, added the `<qi>` tag and `Net.UpdateMTU`, fixed the netstack close race and ping reads, so plato-go can enable `with_awg`. Server behavior is unchanged; the agent does not need to upgrade the image |

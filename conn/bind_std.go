@@ -526,9 +526,10 @@ func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int, getGSO getGSOFu
 			copied := copy(msgs[n].Buffers[0], msg.Buffers[0][start:end])
 			msgs[n].N = copied
 			msgs[n].Addr = msg.Addr
-			// mogo: 控制消息（IP_PKTINFO）要跟着拆出来的包走。丢了它，对端
-			// endpoint 的 src 就是空的，sticky socket 失效，多 IP 服务器上回包
-			// 会从内核默认源地址发出，客户端连的不是主 IP 时收不到响应。
+			// mogo: the control message (IP_PKTINFO) must travel with each split packet. Without it,
+			// the peer endpoint's src is empty, the sticky socket stops working, and on multi-IP
+			// servers replies go out from the kernel's default source address, so a client connecting
+			// to a non-primary IP never receives a response.
 			msgs[n].OOB = append(msgs[n].OOB[:0], msg.OOB[:msg.NN]...)
 			msgs[n].NN = len(msgs[n].OOB)
 			start = end
