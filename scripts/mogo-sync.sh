@@ -88,6 +88,8 @@ check_tree() {
 	fi
 	[ -f main_slottable.go ] || die "main_slottable.go is missing: the on-demand peer loading change was lost"
 	grep -rq 'func (net \*Net) UpdateMTU' tun/netstack || die "Net.UpdateMTU is missing: the Hiddify change was lost"
+	# mogo: WARP-refusal handling must stay disabled when the slot table is on
+	grep -q 'if device.slots.Load() != nil' device/h_warp_refusal.go || die "WARP-refusal slot-table check is missing: the Mogo patch was lost"
 }
 
 # merge_ref <commit> <description>

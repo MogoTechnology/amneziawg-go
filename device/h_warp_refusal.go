@@ -43,6 +43,13 @@ func warpRefuses(packet []byte, index uint32, sent uint64) bool {
 
 // receiveWarpRefusal is called by the receive loop for each datagram of warpRefusalSize.
 func (device *Device) receiveWarpRefusal(packet []byte, endpoint conn.Endpoint) {
+	// mogo: the slot table is only enabled on servers, which never talk to WARP. Every 16-byte
+	// datagram with this first byte would otherwise scan all live peers under the read lock,
+	// which an unauthenticated sender can turn into CPU amplification. The check lives here
+	// rather than in the receive loop so Hiddify's //H lines stay untouched.
+	if device.slots.Load() != nil {
+		return
+	}
 	if packet[0] != warpRefusalType || endpoint == nil {
 		return
 	}
